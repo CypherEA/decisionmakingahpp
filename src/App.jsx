@@ -1,13 +1,24 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import * as d3 from 'd3';
 
 // ==========================================
 // CONFIGURATION
 // ==========================================
-// REPLACE THESE WITH YOUR GOOGLE CLOUD CONSOLE VALUES
-const GOOGLE_CLIENT_ID = "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com";
-const GOOGLE_API_KEY = "YOUR_GOOGLE_API_KEY";
-const GOOGLE_APP_ID = "YOUR_PROJECT_NUMBER"; // Found in Project Settings or the first part of Client ID
-const SCOPES = "https://www.googleapis.com/auth/drive.file"; 
+const getEnv = (key) => {
+  try {
+    if (typeof import.meta !== 'undefined' && import.meta.env) {
+      return import.meta.env[key] || "";
+    }
+    return "";
+  } catch (e) {
+    return "";
+  }
+};
+
+const GOOGLE_CLIENT_ID = getEnv("VITE_GOOGLE_CLIENT_ID");
+const GOOGLE_API_KEY = getEnv("VITE_GOOGLE_API_KEY");
+const GOOGLE_APP_ID = getEnv("VITE_GOOGLE_APP_ID");
+const SCOPES = "https://www.googleapis.com/auth/drive.file";
 // Note: drive.file only allows access to files created by this app 
 // or opened by the user via the Picker. It is safer than full drive access.
 
@@ -111,16 +122,16 @@ const IconCloud = ({ size = 20, className = "" }) => (
 /**
  * UTILITY: AHP Math Engine (Geometric Mean Method)
  */
-const RI_TABLE = { 
-  1: 0, 2: 0, 3: 0.58, 4: 0.90, 5: 1.12, 
+const RI_TABLE = {
+  1: 0, 2: 0, 3: 0.58, 4: 0.90, 5: 1.12,
   6: 1.24, 7: 1.32, 8: 1.41, 9: 1.45, 10: 1.49,
-  11: 1.51, 12: 1.48, 13: 1.56, 14: 1.57, 15: 1.59 
+  11: 1.51, 12: 1.48, 13: 1.56, 14: 1.57, 15: 1.59
 };
 const SAATY_DEFINITIONS = { 1: "Equal Importance", 2: "Weak / Slight", 3: "Moderate Importance", 4: "Moderate Plus", 5: "Strong Importance", 6: "Strong Plus", 7: "Very Strong", 8: "Very, Very Strong", 9: "Extreme Importance" };
 const ALTERNATIVE_DEFINITIONS = { 1: "Equal Value", 2: "Slight Preference", 3: "Moderate Judgement", 4: "Moderate Plus", 5: "Experientially Stronger", 6: "Experientially Plus", 7: "Evidently Stronger", 8: "Evidently Plus", 9: "Evidently Superior" };
 
 const sliderToAHP = (val) => { if (val === 0) return 1; return val > 0 ? val + 1 : 1 / (Math.abs(val) + 1); };
-const ahpToDisplay = (val) => { if (val >= 1) return val.toFixed(0); return (1/val).toFixed(0); };
+const ahpToDisplay = (val) => { if (val >= 1) return val.toFixed(0); return (1 / val).toFixed(0); };
 const getSliderLabel = (val) => { if (val === 0) return "Equal Importance"; const score = ahpToDisplay(sliderToAHP(val)); return val < 0 ? `${score}x Left Stronger` : `${score}x Right Stronger`; };
 const getTooltipText = (val, definitions) => { const absVal = Math.abs(val); const score = absVal + 1; return definitions[score] || "Intermediate"; };
 
@@ -134,7 +145,7 @@ const calculateMatrixStats = (items, comparisons) => {
       if (i === j) continue;
       const idA = items[i]?.id; const idB = items[j]?.id; if (!idA || !idB) continue;
       const key = i < j ? `${idA}-${idB}` : `${idB}-${idA}`;
-      const val = comparisons[key] || 0; 
+      const val = comparisons[key] || 0;
       const ahpVal = sliderToAHP(val);
       if (i < j) { matrix[i][j] = 1 / ahpVal; matrix[j][i] = ahpVal; } else { matrix[i][j] = ahpVal; matrix[j][i] = 1 / ahpVal; }
     }
@@ -145,7 +156,7 @@ const calculateMatrixStats = (items, comparisons) => {
   const colSums = matrix[0].map((_, colIndex) => matrix.reduce((sum, row) => sum + row[colIndex], 0));
   const lambdaMax = colSums.reduce((sum, colSum, idx) => sum + (colSum * weights[idx]), 0);
   const CI = (lambdaMax - n) / (n - 1);
-  const RI = RI_TABLE[n] || 1.59; 
+  const RI = RI_TABLE[n] || 1.59;
   const CR = RI === 0 ? 0 : CI / RI;
   return { weights, CR, CI, RI, matrix };
 };
@@ -154,7 +165,7 @@ const calculateDirectPriorities = (items, values, type) => {
   if (!items || items.length === 0) return { weights: [], matrix: [] };
   const rawValues = items.map(item => { const val = parseFloat(values[item.id]); return isNaN(val) ? 0 : val; });
   const hasValues = rawValues.some(v => v > 0);
-  if (!hasValues) return { weights: items.map(() => 1/items.length), CR: 0 }; 
+  if (!hasValues) return { weights: items.map(() => 1 / items.length), CR: 0 };
   let scores = [];
   if (type === 'cost') {
     const validCosts = rawValues.filter(c => c > 0);
@@ -164,7 +175,7 @@ const calculateDirectPriorities = (items, values, type) => {
     scores = [...rawValues];
   }
   const sumScores = scores.reduce((a, b) => a + b, 0);
-  const weights = sumScores === 0 ? items.map(() => 1/items.length) : scores.map(s => s / sumScores);
+  const weights = sumScores === 0 ? items.map(() => 1 / items.length) : scores.map(s => s / sumScores);
   return { weights, CR: 0 };
 };
 
@@ -173,24 +184,24 @@ const calculateGlobalWeights = (hierarchy, criteriaComparisons) => {
   let sumCR = 0;
   let matrixCount = 0;
   const traverse = (node, parentGlobalWeight) => {
+    const realChildren = node.children ? node.children.filter(c => !c.type || !c.type.startsWith('answer')) : [];
     let localWeights = [];
-    if (node.children && node.children.length > 0) {
+    if (realChildren.length > 0) {
       const compData = criteriaComparisons[node.id] || {};
-      const stats = calculateMatrixStats(node.children, compData);
+      const stats = calculateMatrixStats(realChildren, compData);
       localWeights = stats.weights;
       sumCR += stats.CR;
       matrixCount++;
     }
-    if (!node.children || node.children.length === 0) {
+    if (realChildren.length === 0) {
       itemsWithWeights[node.id] = { name: node.name, type: node.type || 'pairwise', description: node.description, globalWeight: parentGlobalWeight, localWeight: 1 };
     }
-    if (node.children) {
-      node.children.forEach((child, idx) => {
-        const weight = localWeights[idx] || 0;
-        traverse(child, parentGlobalWeight * weight);
-        itemsWithWeights[child.id] = { ...itemsWithWeights[child.id], name: child.name, type: child.type || 'pairwise', description: child.description, localWeight: weight, globalWeight: parentGlobalWeight * weight, isLeaf: (!child.children || child.children.length === 0) };
-      });
-    }
+    realChildren.forEach((child, idx) => {
+      const weight = localWeights[idx] || 0;
+      traverse(child, parentGlobalWeight * weight);
+      const childRealChildren = child.children ? child.children.filter(c => !c.type || !c.type.startsWith('answer')) : [];
+      itemsWithWeights[child.id] = { ...itemsWithWeights[child.id], name: child.name, type: child.type || 'pairwise', description: child.description, localWeight: weight, globalWeight: parentGlobalWeight * weight, isLeaf: (childRealChildren.length === 0) };
+    });
   };
   traverse(hierarchy, 1.0);
   const globalCR = matrixCount === 0 ? 0 : sumCR / matrixCount;
@@ -200,15 +211,28 @@ const calculateGlobalWeights = (hierarchy, criteriaComparisons) => {
 const getCompareGroups = (node) => {
   const groups = [];
   if (!node) return groups;
-  const traverse = (n) => { if (n.children && n.children.length > 0) { groups.push({ parent: n, children: n.children }); n.children.forEach(traverse); } };
+  const traverse = (n) => {
+    const realChildren = n.children ? n.children.filter(c => !c.type || !c.type.startsWith('answer')) : [];
+    if (realChildren.length > 0) {
+      groups.push({ parent: n, children: realChildren });
+      realChildren.forEach(traverse);
+    }
+  };
   traverse(node);
   return groups;
 };
 
 const getLeafCriteria = (node) => {
   const leaves = [];
-  if (!node) return leaves; 
-  const traverse = (n) => { if (!n.children || n.children.length === 0) { if(n.id !== 'root') leaves.push(n); } else { n.children.forEach(traverse); } };
+  if (!node) return leaves;
+  const traverse = (n) => {
+    const realChildren = n.children ? n.children.filter(c => !c.type || !c.type.startsWith('answer')) : [];
+    if (realChildren.length === 0) {
+      if (n.id !== 'root' && (!n.type || !n.type.startsWith('answer'))) leaves.push(n);
+    } else {
+      realChildren.forEach(traverse);
+    }
+  };
   traverse(node);
   return leaves;
 };
@@ -254,6 +278,24 @@ const SimpleBarChart = ({ data }) => {
 // Ensuring they are present for context completeness
 const CriteriaNode = ({ node, depth = 0, onAdd, onRemove, onUpdate, workflowType }) => {
   const [showDesc, setShowDesc] = useState(false);
+  const isAnswer = node.type && node.type.startsWith('answer');
+  const isMaturity = workflowType === 'maturity-assessment';
+
+  if (isAnswer) {
+    return (
+      <div className={`ml-6 flex items-center gap-2 mt-2 ${node.type === 'answer-slider' ? 'bg-indigo-50 border-indigo-200' : 'bg-purple-50 border-purple-200'} border rounded p-2 max-w-2xl`}>
+        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded text-white ${node.type === 'answer-slider' ? 'bg-indigo-500' : 'bg-purple-500'}`}>{node.type === 'answer-slider' ? 'SLIDER' : 'CHOICE'}</span>
+        <input value={node.name} onChange={(e) => onUpdate(node.id, { name: e.target.value })} className="flex-1 outline-none text-sm bg-transparent border-b border-gray-300 focus:border-blue-400" placeholder={node.type === 'answer-slider' ? "e.g., Completion %" : "e.g., Level 2: Defined"} />
+        {node.type === 'answer-choice' && (<div className="flex items-center gap-1"><span className="text-xs text-gray-500">Maturity Score:</span><input type="number" min="0" max="100" value={node.score !== undefined ? node.score : 0} onChange={(e) => onUpdate(node.id, { score: parseInt(e.target.value) || 0 })} className="w-16 border border-gray-300 rounded text-xs p-1 text-center" /></div>)}
+        <button onClick={() => onRemove(node.id)} className="text-red-400 hover:text-red-600 p-1"><IconTrash2 size={16} /></button>
+      </div>
+    );
+  }
+
+  const hasStandardChildren = node.children && node.children.some(c => !c.type || !c.type.startsWith('answer'));
+  const hasMultipleChoiceChildren = node.children && node.children.some(c => c.type === 'answer-choice');
+  const hasSliderChild = node.children && node.children.some(c => c.type === 'answer-slider');
+
   return (
     <div className="ml-6 relative">
       {depth > 0 && <div className="absolute -left-6 top-4 w-6 h-0.5 bg-gray-300"></div>}
@@ -262,12 +304,18 @@ const CriteriaNode = ({ node, depth = 0, onAdd, onRemove, onUpdate, workflowType
           <div className="flex items-center gap-2 mb-1">
             <span className="text-xs font-mono text-gray-400 bg-gray-100 px-1 rounded flex-shrink-0">{depth === 0 ? 'Goal' : `L${depth}`}</span>
             <input value={node.name} onChange={(e) => onUpdate(node.id, { name: e.target.value })} className="flex-1 outline-none text-sm font-medium min-w-0" placeholder={depth === 0 ? "Enter Goal..." : "Enter Criteria..."} />
-            {depth > 0 && <select value={workflowType === 'risk-dashboard' ? (node.riskType || 'kri') : (node.type || 'pairwise')} onChange={(e) => { if (workflowType === 'risk-dashboard') { onUpdate(node.id, { riskType: e.target.value }); } else { onUpdate(node.id, { type: e.target.value }); } }} className={`text-xs border rounded p-1 flex-shrink-0 ${workflowType === 'risk-dashboard' ? (node.riskType === 'kpi' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-red-50 text-red-700 border-red-200') : (node.type === 'cost' ? 'bg-green-50 text-green-700 border-green-200' : node.type === 'capacity' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-600')}`} title={workflowType === 'risk-dashboard' ? "Indicator Type" : "Evaluation Method"}>{workflowType === 'risk-dashboard' ? <><option value="kri">KRI (Lower is Better)</option><option value="kpi">KPI (Higher is Better)</option></> : <><option value="pairwise">Pairwise</option><option value="cost">Cost (Low is Better)</option><option value="capacity">Capacity (High is Better)</option></>}</select>}
-            <button onClick={() => setShowDesc(!showDesc)} className={`p-1 rounded flex-shrink-0 ${showDesc ? 'bg-gray-100 text-gray-800' : 'text-gray-400 hover:bg-gray-50'}`} title="Toggle Description"><IconChevronDown size={16} className={`transition-transform ${showDesc ? 'rotate-180' : ''}`} /></button>
-            <button onClick={() => onAdd(node.id)} className="text-blue-500 hover:bg-blue-50 p-1 rounded flex-shrink-0" title="Add Sub-criteria"><IconPlus size={16} /></button>
+            {depth > 0 && <select value={isMaturity ? (node.kpiType || 'kri_unused') : (node.type || 'pairwise')} onChange={(e) => { if (isMaturity) { onUpdate(node.id, { kpiType: e.target.value }); } else { onUpdate(node.id, { type: e.target.value }); } }} className={`text-xs border rounded p-1 flex-shrink-0 ${isMaturity ? (node.kpiType === 'kpi' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-red-50 text-red-700 border-red-200') : (node.type === 'cost' ? 'bg-green-50 text-green-700 border-green-200' : node.type === 'capacity' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-600')}`} title={isMaturity ? "Indicator Type" : "Evaluation Method"}>{isMaturity ? <><option value="kri_unused">KRI (Lower is Better)</option><option value="kpi">KPI (Higher is Better)</option></> : <><option value="pairwise">Pairwise</option><option value="cost">Cost (Low is Better)</option><option value="capacity">Capacity (High is Better)</option></>}</select>}
+            <button onClick={() => setShowDesc(!showDesc)} className={`p-1 rounded flex-shrink-0 ${showDesc ? 'bg-gray-100 text-gray-800' : 'text-gray-400 hover:bg-gray-50'}`} title="Toggle Description/Question"><IconChevronDown size={16} className={`transition-transform ${showDesc ? 'rotate-180' : ''}`} /></button>
+            <button onClick={() => onAdd(node.id, 'pairwise')} className="text-blue-500 hover:bg-blue-50 p-1 rounded flex-shrink-0" title="Add Sub-criteria"><IconPlus size={16} /></button>
+            {isMaturity && depth > 0 && !hasStandardChildren && (
+              <>
+                <button onClick={() => onAdd(node.id, 'answer-choice')} className={`p-1 rounded text-xs font-bold transition-colors ${hasSliderChild ? 'text-gray-300 cursor-not-allowed' : 'text-purple-500 hover:bg-purple-50'}`} disabled={hasSliderChild} title="Add Multiple Choice Maturity Level">+ Option</button>
+                <button onClick={() => onAdd(node.id, 'answer-slider')} className={`p-1 rounded text-xs font-bold transition-colors ${hasMultipleChoiceChildren || hasSliderChild ? 'text-gray-300 cursor-not-allowed' : 'text-indigo-500 hover:bg-indigo-50'}`} disabled={hasMultipleChoiceChildren || hasSliderChild} title="Add Slider Assessment">+ Slider</button>
+              </>
+            )}
             {depth > 0 && <button onClick={() => onRemove(node.id)} className="text-red-400 hover:bg-red-50 p-1 rounded flex-shrink-0" title="Remove"><IconTrash2 size={16} /></button>}
           </div>
-          {showDesc && <div className="pl-8 pr-8 mt-2 mb-1 animate-in fade-in slide-in-from-top-1"><input value={node.description || ''} onChange={(e) => onUpdate(node.id, { description: e.target.value })} className="w-full text-xs text-gray-600 border-b border-gray-200 focus:border-blue-300 outline-none pb-1 bg-transparent italic" placeholder="Enter description or definition here..." autoFocus /></div>}
+          {showDesc && <div className="pl-8 pr-8 mt-2 mb-1 animate-in fade-in slide-in-from-top-1"><input value={node.description || ''} onChange={(e) => onUpdate(node.id, { description: e.target.value })} className="w-full text-xs text-gray-600 border-b border-gray-200 focus:border-blue-300 outline-none pb-1 bg-transparent italic" placeholder={isMaturity ? "Enter full question or description here..." : "Enter description or definition here..."} autoFocus /></div>}
         </div>
       </div>
       <div className="border-l-2 border-gray-300 ml-0 pl-0">{node.children.map(child => <CriteriaNode key={child.id} node={child} depth={depth + 1} onAdd={onAdd} onRemove={onRemove} onUpdate={onUpdate} workflowType={workflowType} />)}</div>
@@ -276,7 +324,7 @@ const CriteriaNode = ({ node, depth = 0, onAdd, onRemove, onUpdate, workflowType
 };
 
 const PairwiseModule = ({ items, comparisons, setComparisons, suggestions, setSuggestions, isSuggestionMode, scaleType = 'criteria', title }) => {
-  const pairs = useMemo(() => { const p = []; if (!items || items.length < 2) return p; for(let i=0; i<items.length; i++) { for(let j=i+1; j<items.length; j++) { if (items[i] && items[j]) p.push({ id: `${items[i].id}-${items[j].id}`, a: items[i], b: items[j] }); } } return p; }, [items]);
+  const pairs = useMemo(() => { const p = []; if (!items || items.length < 2) return p; for (let i = 0; i < items.length; i++) { for (let j = i + 1; j < items.length; j++) { if (items[i] && items[j]) p.push({ id: `${items[i].id}-${items[j].id}`, a: items[i], b: items[j] }); } } return p; }, [items]);
   const stats = useMemo(() => calculateMatrixStats(items, comparisons), [items, comparisons]);
   const tooltips = scaleType === 'alternatives' ? ALTERNATIVE_DEFINITIONS : SAATY_DEFINITIONS;
   const handleSliderChange = (pairId, newVal) => { const val = parseInt(newVal); if (isSuggestionMode) setSuggestions(prev => ({ ...prev, [pairId]: val })); else setComparisons(prev => ({ ...prev, [pairId]: val })); };
@@ -288,7 +336,7 @@ const PairwiseModule = ({ items, comparisons, setComparisons, suggestions, setSu
     <div className="flex flex-col h-full gap-6">
       <div className="shrink-0 space-y-4">
         <div className="flex justify-between items-center"><h3 className="font-bold text-lg text-gray-800">{title}</h3><div className={`px-3 py-1 rounded text-sm font-bold flex items-center gap-2 ${stats.CR > 0.1 ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>{stats.CR > 0.1 ? <IconAlertTriangle size={16} /> : <IconCheckCircle size={16} />} CR: {stats.CR.toFixed(4)} {stats.CR > 0.1 && "(Inconsistent!)"}</div></div>
-        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4"><h4 className="text-xs font-bold text-gray-500 uppercase mb-2 flex items-center gap-2"><IconCalculator size={14}/> Geometric Mean Priorities</h4><div className="flex flex-wrap gap-2">{items.map((item, idx) => <div key={item.id} className="flex items-center bg-white px-3 py-1.5 border rounded-full text-sm shadow-sm"><span className="mr-2 text-gray-700 font-medium">{item.name}</span><span className="font-mono font-bold text-blue-600">{(stats.weights[idx] * 100).toFixed(2)}%</span></div>)}</div></div>
+        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4"><h4 className="text-xs font-bold text-gray-500 uppercase mb-2 flex items-center gap-2"><IconCalculator size={14} /> Geometric Mean Priorities</h4><div className="flex flex-wrap gap-2">{items.map((item, idx) => <div key={item.id} className="flex items-center bg-white px-3 py-1.5 border rounded-full text-sm shadow-sm"><span className="mr-2 text-gray-700 font-medium">{item.name}</span><span className="font-mono font-bold text-blue-600">{(stats.weights[idx] * 100).toFixed(2)}%</span></div>)}</div></div>
       </div>
       <div className="overflow-y-auto max-h-[60vh] pr-2 space-y-4">
         {pairs.map((pair) => {
@@ -350,10 +398,10 @@ const CriteriaComparisonStep = ({ hierarchy, comparisons, setComparisons, sugges
 const CriteriaResultsStep = ({ hierarchy, itemsWithWeights, globalCR, onProceed, renderRow, workflowType }) => {
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center border-b pb-4"><div><h2 className="text-2xl font-bold text-gray-800">Criteria Weights Calculated</h2><p className="text-gray-500">Review the calculated importance of your criteria.</p></div><Button onClick={onProceed}>Proceed to {workflowType === 'risk-dashboard' ? 'Risk Status Input' : 'Alternatives'} <IconChevronRight size={16} /></Button></div>
+      <div className="flex justify-between items-center border-b pb-4"><div><h2 className="text-2xl font-bold text-gray-800">Criteria Weights Calculated</h2><p className="text-gray-500">Review the calculated importance of your criteria.</p></div><Button onClick={onProceed}>Proceed to {workflowType === 'maturity-assessment' ? 'Risk Status Input' : 'Alternatives'} <IconChevronRight size={16} /></Button></div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card className={`bg-gradient-to-br border ${globalCR <= 0.1 ? 'from-green-50 to-white border-green-100' : 'from-red-50 to-white border-red-100'}`}><div className="text-gray-500 text-sm font-bold uppercase">Overall Consistency (CR)</div><div className={`text-2xl font-bold mt-1 ${globalCR <= 0.1 ? 'text-green-700' : 'text-red-700'}`}>{globalCR.toFixed(4)}</div><div className="text-sm text-gray-500">{globalCR <= 0.1 ? "Your judgments are consistent." : "High inconsistency detected. Consider revising."}</div></Card>
-        <Card className="bg-blue-50 border-blue-100 flex items-center justify-center"><div className="text-center"><div className="text-blue-900 font-bold text-lg">{workflowType === 'risk-dashboard' ? "Ready to Assess Risks?" : "Ready for Alternatives?"}</div><p className="text-blue-700 text-sm">{workflowType === 'risk-dashboard' ? "Enter current status for each Key Risk Indicator." : "Add candidates like 'Vendor A' or 'Product B'."}</p></div></Card>
+        <Card className="bg-blue-50 border-blue-100 flex items-center justify-center"><div className="text-center"><div className="text-blue-900 font-bold text-lg">{workflowType === 'maturity-assessment' ? "Ready to Answer Questionnaire?" : "Ready for Alternatives?"}</div><p className="text-blue-700 text-sm">{workflowType === 'maturity-assessment' ? "Enter current status for each Assessment Criterion." : "Add candidates like 'Vendor A' or 'Product B'."}</p></div></Card>
       </div>
       <Card><h3 className="font-bold text-gray-700 mb-4">Criteria Hierarchy & Global Weights</h3><div className="overflow-x-auto"><table className="w-full text-sm text-left border-collapse"><thead className="bg-gray-100 text-gray-600 uppercase font-bold text-xs"><tr><th className="px-4 py-3 rounded-tl-lg text-left w-2/3">Criterion Hierarchy</th><th className="px-4 py-3 text-center">Local Weight</th><th className="px-4 py-3 text-center">Global Weight</th></tr></thead><tbody className="divide-y divide-gray-100">{hierarchy.children.map(child => renderRow(child, 0, itemsWithWeights))}</tbody></table></div></Card>
     </div>
@@ -382,59 +430,222 @@ const AltComparisonStep = ({ hierarchy, alternatives, comparisons, setComparison
   );
 };
 
-const RiskStatusInputStep = ({ hierarchy, riskData, setRiskData, onDone, onBack }) => {
-  const leafCriteria = useMemo(() => getLeafCriteria(hierarchy), [hierarchy]);
-  const handleChange = (id, field, value) => setRiskData(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
+const MaturitySunburstChart = ({ hierarchy, itemsWithWeights, assessmentData }) => {
+  const svgRef = useRef(null);
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (!hierarchy || !svgRef.current || !containerRef.current || !itemsWithWeights) return;
+
+    // Use a ResizeObserver to ensure we wait for the flex container to have dimensions
+    const observer = new ResizeObserver((entries) => {
+      for (let entry of entries) {
+        drawChart(entry.contentRect.width, entry.contentRect.height);
+      }
+    });
+    observer.observe(containerRef.current);
+
+    // Initial draw attempt
+    const initialRect = containerRef.current.getBoundingClientRect();
+    if (initialRect.width > 0 && initialRect.height > 0) {
+      drawChart(initialRect.width, initialRect.height);
+    }
+
+    return () => observer.disconnect();
+  }, [hierarchy, itemsWithWeights, assessmentData]);
+
+  const drawChart = (containerWidth, containerHeight) => {
+    const w = containerWidth || 400; const h = containerHeight || 400;
+    const radius = Math.min(w, h) / 2.2;
+
+    const calculateMaturityScore = (node) => {
+      const realChildren = (node.children || []).filter(c => !c.type || !c.type.startsWith('answer'));
+      if (realChildren.length === 0) {
+        return (assessmentData[node.id]?.score || 0) / 100;
+      }
+      let weightedSum = 0; let weightTotal = 0;
+      realChildren.forEach(child => {
+        const childScore = calculateMaturityScore(child);
+        const childLocalWeight = itemsWithWeights[child.id]?.localWeight || 0;
+        weightedSum += (childScore * childLocalWeight);
+        weightTotal += childLocalWeight;
+      });
+      return weightTotal > 0 ? (weightedSum / weightTotal) : 0;
+    };
+
+    const buildD3Hierarchy = (node) => {
+      const realChildren = (node.children || []).filter(c => !c.type || !c.type.startsWith('answer'));
+      const nodeName = node.name || 'Goal';
+      // Ensure weight is never 0 for rendering purposes. Use a tiny baseline.
+      const rawLocalWeight = itemsWithWeights[node.id]?.localWeight;
+      const safeWeight = (rawLocalWeight === undefined || rawLocalWeight <= 0) ? (node.id === 'root' ? 1 : 0.01) : rawLocalWeight;
+
+      const d3Node = {
+        name: nodeName,
+        id: node.id,
+        weight: safeWeight,
+        score: calculateMaturityScore(node),
+        children: []
+      };
+
+      if (realChildren.length > 0) {
+        realChildren.forEach(child => {
+          d3Node.children.push(buildD3Hierarchy(child));
+        });
+      }
+      return d3Node;
+    };
+
+    const rootData = buildD3Hierarchy(hierarchy);
+    const d3Hierarchy = d3.hierarchy(rootData);
+
+    d3Hierarchy.data.absoluteWeight = 1.0;
+    d3Hierarchy.eachBefore(n => {
+      if (n.parent) {
+        n.data.absoluteWeight = n.parent.data.absoluteWeight * (n.data.weight || 0.01);
+      }
+    });
+
+    // Ensure all leaves have a positive value so partition can draw them
+    d3Hierarchy.sum(d => (d.children && d.children.length > 0) ? 0 : d.absoluteWeight);
+    d3Hierarchy.sort((a, b) => b.value - a.value);
+
+    // If the hierarchy sum is 0 (no data), don't crash, but force a baseline
+    if (d3Hierarchy.value <= 0) {
+      d3Hierarchy.value = 1;
+    }
+
+    console.log("D3 HIERARCHY ROOT NODE:", d3Hierarchy);
+    console.log("HIERARCHY SUM VALUE:", d3Hierarchy.value);
+    console.log("DESCENDANTS:", d3Hierarchy.descendants());
+
+    const x = d3.scaleLinear().range([0, 2 * Math.PI]);
+    const y = d3.scaleSqrt().range([0, radius]);
+    const color = d3.scaleSequential([0, 1], d3.interpolateRdYlGn);
+
+    const partition = d3.partition();
+    const arc = d3.arc().startAngle(d => Math.max(0, Math.min(2 * Math.PI, x(d.x0)))).endAngle(d => Math.max(0, Math.min(2 * Math.PI, x(d.x1)))).innerRadius(d => Math.max(0, y(d.y0))).outerRadius(d => Math.max(0, y(d.y1)));
+
+    const svg = d3.select(svgRef.current);
+    svg.selectAll("*").remove(); // Clear previous
+    svg.attr("viewBox", `-${w / 2} -${h / 2} ${w} ${h}`).style("font", "10px sans-serif"); // Important: center the origin
+
+    const root = partition(d3Hierarchy);
+    const g = svg.append("g");
+
+    const path = g.append("g").selectAll("path").data(root.descendants().filter(d => d.depth)).join("path").attr("fill", d => d.data.score === undefined ? '#ccc' : color(d.data.score)).attr("d", arc).style("cursor", "pointer").attr("stroke", "#fff").attr("stroke-width", "1px");
+
+    const getAcronym = (name) => { if (!name) return ''; const words = name.split(' '); if (words.length > 1) return words.slice(0, 3).map(w => w[0]).join('').toUpperCase(); return name.substring(0, 3).toUpperCase(); };
+
+    const label = g.append("g").attr("pointer-events", "none").attr("text-anchor", "middle").style("user-select", "none").selectAll("text").data(root.descendants().filter(d => d.depth)).join("text").attr("dy", "0.35em").attr("fill", "white").style("text-shadow", "0 0 3px black").style("font-weight", "bold").text(d => getAcronym(d.data.name)).attr("transform", d => { const x0 = x(d.x0); const x1 = x(d.x1); const y0 = y(d.y0); const y1 = y(d.y1); if (!y0) return ""; const rot = (x0 + x1) / 2 * 180 / Math.PI; const transY = (y0 + y1) / 2; return `rotate(${rot - 90}) translate(${transY},0) rotate(${rot < 180 ? 0 : 180})`; }).attr("display", d => { const x0 = x(d.x0); const x1 = x(d.x1); const y0 = y(d.y0); const y1 = y(d.y1); const arcWidth = (x1 - x0) * (y0 + y1) / 2; return arcWidth > 12 ? "inline" : "none"; });
+
+    const formatPct = (val) => `${(val * 100).toFixed(1)}%`;
+
+    const centerText = g.append("text").attr("text-anchor", "middle").attr("dy", "0.35em").style("font-size", "24px").style("font-weight", "bold").style("fill", "#374151").style("cursor", "pointer").text(formatPct(root.data.score)).on("click", (event) => click(event, root));
+
+    path.append("title").text(d => `${d.data.name}\nMaturity/Score: ${formatPct(d.data.score)}\nWeight: ${formatPct(d.data.weight)}`);
+
+    function click(event, p) {
+      const target = p.children ? p : p.parent || root;
+      svg.transition().duration(750).tween("scale", () => { const xd = d3.interpolate(x.domain(), [target.x0, target.x1]); const yd = d3.interpolate(y.domain(), [target.y0, 1]); const yr = d3.interpolate(y.range(), [target.y0 ? 20 : 0, radius]); return t => { x.domain(xd(t)); y.domain(yd(t)).range(yr(t)); }; }).selectAll("path").attrTween("d", d => () => arc(d));
+      centerText.text(formatPct(target.data.score)).style("fill", color(target.data.score));
+      label.transition().duration(750).attrTween("transform", d => () => { const x0 = x(d.x0); const x1 = x(d.x1); const y0 = y(d.y0); const y1 = y(d.y1); if (!y0) return ""; const rot = (x0 + x1) / 2 * 180 / Math.PI; const transY = (y0 + y1) / 2; return `rotate(${rot - 90}) translate(${transY},0) rotate(${rot < 180 ? 0 : 180})`; }).styleTween("display", d => () => { const x0 = x(d.x0); const x1 = x(d.x1); const y0 = y(d.y0); const y1 = y(d.y1); if (x1 <= x0 || y0 >= y1) return "none"; const arcWidth = (x1 - x0) * (y0 + y1) / 2; return arcWidth > 12 ? "inline" : "none"; });
+    }
+  };
+
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center border-b pb-4"><div><h2 className="text-2xl font-bold text-gray-800">Risk Assessment</h2><p className="text-gray-500">Enter the current status score (0-100) for each risk factor.</p></div><div className="flex gap-2"><Button variant="secondary" onClick={onBack}>Back</Button><Button onClick={onDone}>View Risk Dashboard <IconChevronRight size={16} /></Button></div></div>
-      <Card>
-        <div className="grid grid-cols-12 bg-gray-50 p-3 border-b text-xs font-bold text-gray-500 uppercase"><div className="col-span-5 pl-2">Key Risk Indicator (KRI)</div><div className="col-span-2 text-center">Type</div><div className="col-span-3 text-center">Status Score (0-100)</div><div className="col-span-2 text-center">Risk Level</div></div>
-        <div className="divide-y divide-gray-100 max-h-[60vh] overflow-y-auto">
-          {leafCriteria.map((item) => {
-            const data = riskData[item.id] || { score: 50 }; const isKPI = item.riskType === 'kpi';
-            let statusColor = "bg-gray-200 text-gray-700"; let statusLabel = "-";
-            const isHighRisk = isKPI ? data.score <= 20 : data.score >= 80; const isMediumRisk = isKPI ? (data.score > 20 && data.score <= 50) : (data.score >= 50 && data.score < 80);
-            if (isHighRisk) { statusColor = "bg-red-100 text-red-700"; statusLabel = "HIGH"; } else if (isMediumRisk) { statusColor = "bg-amber-100 text-amber-700"; statusLabel = "MEDIUM"; } else { statusColor = "bg-green-100 text-green-700"; statusLabel = "LOW"; }
-            return (
-              <div key={item.id} className="grid grid-cols-12 p-3 items-center hover:bg-gray-50 transition-colors">
-                <div className="col-span-5 font-medium text-gray-800 pl-2 truncate" title={item.name}>{item.name}</div><div className="col-span-2 text-center"><span className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded ${isKPI ? 'bg-blue-50 text-blue-600' : 'bg-red-50 text-red-600'}`}>{isKPI ? 'KPI' : 'KRI'}</span></div><div className="col-span-3 flex items-center justify-center gap-3"><input type="range" min="0" max="100" value={data.score} onChange={(e) => handleChange(item.id, 'score', parseInt(e.target.value))} className={`w-24 h-2 rounded-lg appearance-none cursor-pointer ${isKPI ? 'accent-blue-600' : 'accent-red-600'}`} /><input type="number" min="0" max="100" value={data.score} onChange={(e) => handleChange(item.id, 'score', parseInt(e.target.value))} className="border border-gray-300 rounded px-2 py-1 w-14 text-center text-sm" /></div><div className="col-span-2 flex justify-center"><span className={`text-xs font-bold px-2 py-1 rounded ${statusColor}`}>{statusLabel}</span></div>
-              </div>
-            );
-          })}
-        </div>
-      </Card>
+    <div ref={containerRef} className="w-full h-full min-h-[350px] flex items-center justify-center overflow-hidden relative">
+      <svg ref={svgRef} className="absolute inset-0 w-full h-full" overflow="visible"></svg>
     </div>
   );
 };
 
-const RiskDashboard = ({ hierarchy, itemsWithWeights, riskData }) => {
-  const calculateRiskExposure = (node) => {
-    if (!node.children || node.children.length === 0) { const rawScore = riskData[node.id]?.score || 0; const isKPI = node.riskType === 'kpi'; return isKPI ? (100 - rawScore) : rawScore; }
-    let weightedSum = 0; node.children.forEach(child => { const childRiskScore = calculateRiskExposure(child); const childLocalWeight = itemsWithWeights[child.id]?.localWeight || 0; weightedSum += (childRiskScore * childLocalWeight); });
+const QuestionnaireStep = ({ hierarchy, itemsWithWeights, assessmentData, setAssessmentData, onDone, onBack }) => {
+  const leafCriteria = useMemo(() => getLeafCriteria(hierarchy).filter(n => !n.type || !n.type.startsWith('answer')), [hierarchy]);
+
+  return (
+    <div className="flex flex-col h-[75vh] gap-4">
+      <div className="flex justify-between items-center border-b pb-2 shrink-0">
+        <div><h2 className="text-2xl font-bold text-gray-800">Maturity Questionnaire</h2><p className="text-gray-500">Provide maturity inputs to evaluate your risk exposure.</p></div>
+        <div className="flex gap-2"><Button variant="secondary" onClick={onBack}>Back</Button><Button onClick={onDone}>View Dashboard <IconChevronRight size={16} /></Button></div>
+      </div>
+      <div className="flex flex-1 gap-6 overflow-hidden">
+        <div className="w-1/2 bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col p-4">
+          <h3 className="font-bold text-gray-700 mb-2 border-b pb-2">Maturity Sunburst</h3>
+          <div className="flex-1 relative"><MaturitySunburstChart hierarchy={hierarchy} itemsWithWeights={itemsWithWeights} assessmentData={assessmentData} /></div>
+        </div>
+        <div className="w-1/2 bg-white rounded-xl border border-gray-200 shadow-sm flex flex-col overflow-hidden">
+          <h3 className="font-bold text-gray-700 p-4 bg-gray-50 border-b shrink-0 flex items-center gap-2"><IconFileText size={18} /> Assessment Questionnaire</h3>
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {leafCriteria.map(item => {
+              const data = assessmentData[item.id] || { score: 50, selectedAnswerId: null };
+              const children = item.children || [];
+              const answerChoices = children.filter(c => c.type === 'answer-choice');
+              const answerSlider = children.find(c => c.type === 'answer-slider');
+
+              return (
+                <div key={item.id} className="p-4 border border-gray-200 rounded-lg shadow-sm hover:border-blue-300 transition-colors">
+                  <div className="font-bold text-gray-800 mb-1 flex items-center justify-between">
+                    {item.name}
+                    <span className="text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold">{data.score}%</span>
+                  </div>
+                  {item.description && <div className="text-sm text-gray-600 mb-4 italic">{item.description}</div>}
+
+                  {answerChoices.length > 0 ? (
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {answerChoices.map(ans => {
+                        const isSelected = data.selectedAnswerId === ans.id;
+                        return (
+                          <button key={ans.id} onClick={() => {
+                            setAssessmentData(prev => ({ ...prev, [item.id]: { score: ans.score !== undefined ? ans.score : 0, selectedAnswerId: ans.id } }));
+                          }} className={`px-3 py-2 rounded text-sm transition-colors border ${isSelected ? 'bg-blue-600 border-blue-700 text-white font-bold shadow-inner' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'}`}>
+                            {ans.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-4 mt-2">
+                      <input type="range" min="0" max="100" value={data.score} onChange={(e) => setAssessmentData(prev => ({ ...prev, [item.id]: { ...prev[item.id], score: parseInt(e.target.value) || 0 } }))} className="flex-1 accent-blue-600" />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const RiskDashboard = ({ hierarchy, itemsWithWeights, assessmentData }) => {
+  const calculateMaturityScore = (node) => {
+    if (!node.children || node.children.length === 0) { const rawScore = assessmentData[node.id]?.score || 0; return rawScore; }
+    let weightedSum = 0; node.children.forEach(child => { const childMaturityScore = calculateMaturityScore(child); const childLocalWeight = itemsWithWeights[child.id]?.localWeight || 0; weightedSum += (childMaturityScore * childLocalWeight); });
     return weightedSum;
   };
-  const renderRiskRow = (node, depth, score) => {
+  const renderMaturityRow = (node, depth, score) => {
     const isLeaf = !node.children || node.children.length === 0; const paddingLeft = `${depth * 20 + 10}px`;
     let barColor = "bg-green-500"; if (score >= 80) barColor = "bg-red-500"; else if (score >= 50) barColor = "bg-amber-500";
     const globalWeight = itemsWithWeights[node.id]?.globalWeight || 0; let displayScore = score.toFixed(0); let scoreLabel = "";
-    if (isLeaf) { const rawInput = riskData[node.id]?.score || 0; const isKPI = node.riskType === 'kpi'; displayScore = rawInput.toFixed(0); scoreLabel = isKPI ? "(KPI)" : "(KRI)"; }
+    if (isLeaf) { const rawInput = assessmentData[node.id]?.score || 0; displayScore = rawInput.toFixed(0); }
     return (
       <React.Fragment key={node.id}>
         <tr className="hover:bg-gray-50 border-b border-gray-100 text-sm"><td className="py-3 text-left font-medium text-gray-700 truncate" style={{ paddingLeft }}><div className="flex items-center gap-2">{isLeaf && <div className={`w-2 h-2 rounded-full ${barColor}`}></div>}{node.name} <span className="text-[10px] text-gray-400">{scoreLabel}</span></div></td><td className="py-3 text-center">{(globalWeight * 100).toFixed(2)}%</td><td className="py-3"><div className="flex items-center gap-2 w-full px-4"><div className="flex-1 bg-gray-200 rounded-full h-2"><div className={`h-2 rounded-full ${barColor}`} style={{ width: `${score}%` }}></div></div><span className="text-xs font-mono w-8 text-right">{score.toFixed(0)}</span></div></td><td className="py-3 text-center text-gray-500 text-xs">{isLeaf ? displayScore : "-"}</td></tr>
-        {node.children && node.children.map(child => renderRiskRow(child, depth + 1, calculateRiskExposure(child)))}
+        {node.children && node.children.map(child => renderMaturityRow(child, depth + 1, calculateMaturityScore(child)))}
       </React.Fragment>
     );
   };
-  const totalRiskScore = calculateRiskExposure(hierarchy);
+  const totalMaturityScore = calculateMaturityScore(hierarchy);
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center border-b pb-4"><h2 className="text-3xl font-bold text-gray-800">Risk Management Dashboard</h2></div>
+      <div className="flex justify-between items-center border-b pb-4"><h2 className="text-3xl font-bold text-gray-800">Maturity Assessment Dashboard</h2></div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className={`bg-gradient-to-br border ${totalRiskScore < 50 ? 'from-green-50 to-white border-green-100' : totalRiskScore < 80 ? 'from-amber-50 to-white border-amber-100' : 'from-red-50 to-white border-red-100'}`}><div className="text-gray-500 text-sm font-bold uppercase">Overall Risk Level</div><div className={`text-4xl font-bold mt-2 ${totalRiskScore < 50 ? 'text-green-700' : totalRiskScore < 80 ? 'text-amber-700' : 'text-red-700'}`}>{totalRiskScore.toFixed(1)} <span className="text-lg text-gray-400 font-normal">/ 100</span></div></Card>
-        <Card className="col-span-2 bg-white"><div className="h-full flex flex-col justify-center"><h4 className="text-gray-500 font-bold uppercase text-xs mb-2">Risk Distribution</h4><div className="w-full bg-gray-100 h-4 rounded-full overflow-hidden flex"><div className="bg-green-500 h-full" style={{ width: '50%' }} title="Low Risk Zone"></div><div className="bg-amber-500 h-full" style={{ width: '30%' }} title="Medium Risk Zone"></div><div className="bg-red-500 h-full" style={{ width: '20%' }} title="High Risk Zone"></div></div><div className="relative w-full h-2 mt-1"><div className="absolute top-0 transform -translate-x-1/2" style={{ left: `${totalRiskScore}%` }}><div className="w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-b-[8px] border-b-black"></div></div></div><div className="flex justify-between text-xs text-gray-400 mt-1"><span>Safe</span><span>Critical</span></div></div></Card>
+        <Card className={`bg-gradient-to-br border ${totalMaturityScore < 50 ? 'from-green-50 to-white border-green-100' : totalMaturityScore < 80 ? 'from-amber-50 to-white border-amber-100' : 'from-red-50 to-white border-red-100'}`}><div className="text-gray-500 text-sm font-bold uppercase">Overall Maturity Level</div><div className={`text-4xl font-bold mt-2 ${totalMaturityScore < 50 ? 'text-green-700' : totalMaturityScore < 80 ? 'text-amber-700' : 'text-red-700'}`}>{totalMaturityScore.toFixed(1)} <span className="text-lg text-gray-400 font-normal">/ 100</span></div></Card>
+        <Card className="col-span-2 bg-white"><div className="h-full flex flex-col justify-center"><h4 className="text-gray-500 font-bold uppercase text-xs mb-2">Score Distribution</h4><div className="w-full bg-gray-100 h-4 rounded-full overflow-hidden flex"><div className="bg-green-500 h-full" style={{ width: '50%' }} title="Low Maturity"></div><div className="bg-amber-500 h-full" style={{ width: '30%' }} title="Medium Maturity"></div><div className="bg-red-500 h-full" style={{ width: '20%' }} title="High Maturity"></div></div><div className="relative w-full h-2 mt-1"><div className="absolute top-0 transform -translate-x-1/2" style={{ left: `${totalMaturityScore}%` }}><div className="w-0 h-0 border-l-[6px] border-l-transparent border-r-[6px] border-r-transparent border-b-[8px] border-b-black"></div></div></div><div className="flex justify-between text-xs text-gray-400 mt-1"><span>Initial</span><span>Optimized</span></div></div></Card>
       </div>
-      <Card><h3 className="font-bold text-gray-700 mb-4 flex items-center gap-2"><IconActivity size={20} /> Detailed Risk Breakdown</h3><div className="overflow-x-auto"><table className="w-full text-left border-collapse"><thead className="bg-gray-100 text-gray-600 uppercase font-bold text-xs"><tr><th className="px-4 py-3 rounded-tl-lg text-left w-1/3">Risk Factor (Hierarchy)</th><th className="px-4 py-3 text-center">Impact (Weight)</th><th className="px-4 py-3 text-center w-1/3">Risk Exposure (Weighted)</th><th className="px-4 py-3 text-center">Raw Input</th></tr></thead><tbody className="divide-y divide-gray-100">{renderRiskRow(hierarchy, 0, totalRiskScore)}</tbody></table></div></Card>
+      <Card><h3 className="font-bold text-gray-700 mb-4 flex items-center gap-2"><IconActivity size={20} /> Detailed Maturity Breakdown</h3><div className="overflow-x-auto"><table className="w-full text-left border-collapse"><thead className="bg-gray-100 text-gray-600 uppercase font-bold text-xs"><tr><th className="px-4 py-3 rounded-tl-lg text-left w-1/3">Criterion (Hierarchy)</th><th className="px-4 py-3 text-center">Impact (Weight)</th><th className="px-4 py-3 text-center w-1/3">Maturity Score (Weighted)</th><th className="px-4 py-3 text-center">Raw Input</th></tr></thead><tbody className="divide-y divide-gray-100">{renderMaturityRow(hierarchy, 0, totalMaturityScore)}</tbody></table></div></Card>
     </div>
   );
 };
@@ -455,16 +666,16 @@ const GoogleDriveManager = ({ isLoggedIn, user, onLogin, onLogout, onSaveFile, o
   };
 
   const handleDriveSave = async (fileName, content) => {
-      if (!user?.accessToken) return;
-      const accessToken = user.accessToken;
-      try {
-        const q = "mimeType='application/vnd.google-apps.folder' and name='DecideAHPp' and trashed=false"; const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}`, { headers: { Authorization: `Bearer ${accessToken}` } }); const data = await res.json();
-        let folderId; if (data.files && data.files.length > 0) { folderId = data.files[0].id; } else { const meta = { name: 'DecideAHPp', mimeType: 'application/vnd.google-apps.folder' }; const createRes = await fetch('https://www.googleapis.com/drive/v3/files', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(meta) }); const folderData = await createRes.json(); folderId = folderData.id; }
-        const fileMetadata = { name: fileName, parents: [folderId] }; const media = { mimeType: 'application/json', body: content };
-        const form = new FormData(); form.append('metadata', new Blob([JSON.stringify(fileMetadata)], { type: 'application/json' })); form.append('file', new Blob([JSON.stringify(content)], { type: 'application/json' }));
-        await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form });
-        alert("Saved to Google Drive in 'DecideAHPp' folder!");
-      } catch (err) { console.error("Drive Save Error", err); alert("Failed to save to Drive"); }
+    if (!user?.accessToken) return;
+    const accessToken = user.accessToken;
+    try {
+      const q = "mimeType='application/vnd.google-apps.folder' and name='DecideAHPp' and trashed=false"; const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}`, { headers: { Authorization: `Bearer ${accessToken}` } }); const data = await res.json();
+      let folderId; if (data.files && data.files.length > 0) { folderId = data.files[0].id; } else { const meta = { name: 'DecideAHPp', mimeType: 'application/vnd.google-apps.folder' }; const createRes = await fetch('https://www.googleapis.com/drive/v3/files', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(meta) }); const folderData = await createRes.json(); folderId = folderData.id; }
+      const fileMetadata = { name: fileName, parents: [folderId] }; const media = { mimeType: 'application/json', body: content };
+      const form = new FormData(); form.append('metadata', new Blob([JSON.stringify(fileMetadata)], { type: 'application/json' })); form.append('file', new Blob([JSON.stringify(content)], { type: 'application/json' }));
+      await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body: form });
+      alert("Saved to Google Drive in 'DecideAHPp' folder!");
+    } catch (err) { console.error("Drive Save Error", err); alert("Failed to save to Drive"); }
   };
 
   const handleDriveLoad = () => {
@@ -479,7 +690,7 @@ const GoogleDriveManager = ({ isLoggedIn, user, onLogin, onLogout, onSaveFile, o
 export default function AHPApp() {
   const [step, setStep] = useState('intro');
   const [projectTitle, setProjectTitle] = useState("My Project");
-  const [workflowType, setWorkflowType] = useState('ahp-standard'); 
+  const [workflowType, setWorkflowType] = useState('ahp-standard');
   const [isSuggestionMode, setIsSuggestionMode] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
@@ -494,17 +705,17 @@ export default function AHPApp() {
   const [altComparisons, setAltComparisons] = useState({});
   const [altDirectValues, setAltDirectValues] = useState({});
   const [altSuggestions, setAltSuggestions] = useState({});
-  const [riskData, setRiskData] = useState({});
+  const [assessmentData, setAssessmentData] = useState({});
 
   const { itemsWithWeights, globalCR } = useMemo(() => calculateGlobalWeights(hierarchy, criteriaComparisons), [hierarchy, criteriaComparisons]);
 
   const handleResetClick = () => setIsResetModalOpen(true);
-  const confirmReset = () => { setStep('intro'); setProjectTitle("My Project"); setHierarchy({ id: 'root', name: 'Main Goal', type: 'pairwise', children: [] }); setCriteriaComparisons({}); setCriteriaSuggestions({}); setAlternatives([]); setAltComparisons({}); setAltDirectValues({}); setAltSuggestions({}); setRiskData({}); setIsSuggestionMode(false); setIsResetModalOpen(false); };
-  const addNode = (parentId) => { const newNode = { id: Math.random().toString(36).substr(2, 9), name: 'New Criteria', type: 'pairwise', children: [] }; const updateTree = (node) => { if (node.id === parentId) return { ...node, children: [...node.children, newNode] }; return { ...node, children: node.children.map(updateTree) }; }; setHierarchy(updateTree(hierarchy)); };
+  const confirmReset = () => { setStep('intro'); setProjectTitle("My Project"); setHierarchy({ id: 'root', name: 'Main Goal', type: 'pairwise', children: [] }); setCriteriaComparisons({}); setCriteriaSuggestions({}); setAlternatives([]); setAltComparisons({}); setAltDirectValues({}); setAltSuggestions({}); setAssessmentData({}); setIsSuggestionMode(false); setIsResetModalOpen(false); };
+  const addNode = (parentId, newType = 'pairwise') => { const isSlider = newType === 'answer-slider'; const isChoice = newType === 'answer-choice'; const newNode = { id: Math.random().toString(36).substr(2, 9), name: isSlider ? 'Slider Scale' : (isChoice ? 'Option' : 'New Criteria'), type: newType, children: [] }; if (isChoice) newNode.score = 0; const updateTree = (node) => { if (node.id === parentId) return { ...node, children: [...node.children, newNode] }; return { ...node, children: node.children.map(updateTree) }; }; setHierarchy(updateTree(hierarchy)); };
   const removeNode = (nodeId) => { const removeFromTree = (node) => ({ ...node, children: node.children.filter(c => c.id !== nodeId).map(removeFromTree) }); setHierarchy(removeFromTree(hierarchy)); };
   const updateNode = (nodeId, updates) => { const updateTree = (node) => { if (node.id === nodeId) return { ...node, ...updates }; return { ...node, children: node.children.map(updateTree) }; }; setHierarchy(updateTree(hierarchy)); };
-  const getProjectData = () => ({ projectTitle, workflowType, hierarchy, criteriaComparisons, criteriaSuggestions, alternatives, altComparisons, altDirectValues, altSuggestions, riskData, timestamp: new Date().toISOString() });
-  const handleImportFile = (fileData) => { try { setProjectTitle(fileData.projectTitle || "Untitled"); setHierarchy(fileData.hierarchy); setCriteriaComparisons(fileData.criteriaComparisons); setCriteriaSuggestions(fileData.criteriaSuggestions || {}); if (fileData.workflowType) setWorkflowType(fileData.workflowType); else setWorkflowType(fileData.riskData ? 'risk-dashboard' : 'ahp-standard'); setAlternatives(fileData.alternatives || []); setAltComparisons(fileData.altComparisons || {}); setAltDirectValues(fileData.altDirectValues || {}); setAltSuggestions(fileData.altSuggestions || {}); setRiskData(fileData.riskData || {}); setStep('structure'); } catch (err) { alert("Invalid File Data"); } };
+  const getProjectData = () => ({ projectTitle, workflowType, hierarchy, criteriaComparisons, criteriaSuggestions, alternatives, altComparisons, altDirectValues, altSuggestions, assessmentData, timestamp: new Date().toISOString() });
+  const handleImportFile = (fileData) => { try { setProjectTitle(fileData.projectTitle || "Untitled"); setHierarchy(fileData.hierarchy); setCriteriaComparisons(fileData.criteriaComparisons); setCriteriaSuggestions(fileData.criteriaSuggestions || {}); if (fileData.workflowType) setWorkflowType(fileData.workflowType); else setWorkflowType(fileData.assessmentData ? 'maturity-assessment' : 'ahp-standard'); setAlternatives(fileData.alternatives || []); setAltComparisons(fileData.altComparisons || {}); setAltDirectValues(fileData.altDirectValues || {}); setAltSuggestions(fileData.altSuggestions || {}); setAssessmentData(fileData.assessmentData || {}); setStep('structure'); } catch (err) { alert("Invalid File Data"); } };
   const handleLocalImport = (e) => { const file = e.target.files[0]; if (!file) return; const reader = new FileReader(); reader.onload = (evt) => handleImportFile(JSON.parse(evt.target.result)); reader.readAsText(file); };
   const handleLocalExport = () => { const data = getProjectData(); const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = `${projectTitle.replace(/\s+/g, '_')}_${workflowType}.json`; a.click(); setIsSaveModalOpen(false); };
 
@@ -516,7 +727,7 @@ export default function AHPApp() {
     leafCriteria.forEach(crit => {
       const criteriaGlobalWeight = itemsWithWeights[crit.id]?.globalWeight || 0;
       let weights = [];
-      
+
       if (crit.type === 'cost' || crit.type === 'capacity') {
         const directData = altDirectValues[crit.id] || {};
         const stats = calculateDirectPriorities(alternatives, directData, crit.type);
@@ -531,12 +742,12 @@ export default function AHPApp() {
         const contribution = weights[idx] * criteriaGlobalWeight;
         const altObj = scores.find(s => s.id === alt.id);
         if (altObj) {
-            altObj.score += contribution;
-            altObj.details[crit.id] = { rawWeight: weights[idx], contribution: contribution };
+          altObj.score += contribution;
+          altObj.details[crit.id] = { rawWeight: weights[idx], contribution: contribution };
         }
       });
     });
-    return { scores: scores.sort((a,b) => b.score - a.score), globalCR, itemsWithWeights, leafCriteria };
+    return { scores: scores.sort((a, b) => b.score - a.score), globalCR, itemsWithWeights, leafCriteria };
   };
 
   // Render Functions
@@ -547,7 +758,7 @@ export default function AHPApp() {
       <p className="max-w-xl text-gray-600">Select a workflow to begin. Structure your problem, weight criteria using pairwise comparison, and then either score alternatives or assess risk status.</p>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-2xl mt-4">
         <button onClick={() => { setWorkflowType('ahp-standard'); setStep('structure'); }} className="bg-white p-6 rounded-xl border-2 border-gray-200 hover:border-blue-500 hover:shadow-lg transition-all group text-left"><div className="bg-blue-50 w-12 h-12 rounded-lg flex items-center justify-center mb-4 group-hover:bg-blue-100 transition-colors"><IconTarget size={24} className="text-blue-600" /></div><h3 className="font-bold text-lg text-gray-800 mb-2">Decision Matrix (AHP)</h3><p className="text-sm text-gray-500">Compare multiple alternatives against weighted criteria to find the best option.</p></button>
-        <button onClick={() => { setWorkflowType('risk-dashboard'); setStep('structure'); }} className="bg-white p-6 rounded-xl border-2 border-gray-200 hover:border-red-500 hover:shadow-lg transition-all group text-left"><div className="bg-red-50 w-12 h-12 rounded-lg flex items-center justify-center mb-4 group-hover:bg-red-100 transition-colors"><IconActivity size={24} className="text-red-600" /></div><h3 className="font-bold text-lg text-gray-800 mb-2">Risk Management Dashboard</h3><p className="text-sm text-gray-500">Define Key Risk Indicators (KRIs), weight their impact, and assess current risk levels.</p></button>
+        <button onClick={() => { setWorkflowType('maturity-assessment'); setStep('structure'); }} className="bg-white p-6 rounded-xl border-2 border-gray-200 hover:border-red-500 hover:shadow-lg transition-all group text-left"><div className="bg-red-50 w-12 h-12 rounded-lg flex items-center justify-center mb-4 group-hover:bg-red-100 transition-colors"><IconActivity size={24} className="text-red-600" /></div><h3 className="font-bold text-lg text-gray-800 mb-2">Maturity Assessment Dashboard</h3><p className="text-sm text-gray-500">Define Assessment Criteria, weight their impact, and assess current risk levels.</p></button>
       </div>
       <label className="cursor-pointer flex items-center gap-2 text-gray-500 hover:text-gray-700 text-sm font-medium transition-colors mt-4"><IconUpload size={16} /> Load Existing Project from JSON<input type="file" accept=".json" onChange={handleLocalImport} className="hidden" /></label>
     </div>
@@ -555,7 +766,7 @@ export default function AHPApp() {
 
   const renderStructure = () => (
     <div className="space-y-6">
-      <div className="flex justify-between items-center border-b pb-4"><div><h2 className="text-2xl font-bold text-gray-800">Define {workflowType === 'risk-dashboard' ? 'Risk Structure' : 'Criteria Hierarchy'}</h2><p className="text-gray-500">Break down your {workflowType === 'risk-dashboard' ? 'risks' : 'decision'} into a hierarchy. Use '+' to add sub-criteria.</p></div><div className="flex gap-2"><input value={projectTitle} onChange={(e) => setProjectTitle(e.target.value)} className="border rounded px-3 py-2 font-medium" placeholder="Project Title" /><Button onClick={() => setStep('criteria-compare')} disabled={hierarchy.children.length < 2}>Next: Weight Criteria <IconChevronRight size={16} /></Button></div></div>
+      <div className="flex justify-between items-center border-b pb-4"><div><h2 className="text-2xl font-bold text-gray-800">Define {workflowType === 'maturity-assessment' ? 'Assessment Structure' : 'Criteria Hierarchy'}</h2><p className="text-gray-500">Break down your {workflowType === 'maturity-assessment' ? 'risks' : 'decision'} into a hierarchy. Use '+' to add sub-criteria.</p></div><div className="flex gap-2"><input value={projectTitle} onChange={(e) => setProjectTitle(e.target.value)} className="border rounded px-3 py-2 font-medium" placeholder="Project Title" /><Button onClick={() => setStep('criteria-compare')} disabled={hierarchy.children.length < 2}>Next: Weight Criteria <IconChevronRight size={16} /></Button></div></div>
       <div className="bg-gray-50 p-8 rounded-xl border border-dashed border-gray-300 min-h-[400px]"><CriteriaNode node={hierarchy} onAdd={addNode} onRemove={removeNode} onUpdate={updateNode} workflowType={workflowType} /></div>
     </div>
   );
@@ -564,7 +775,7 @@ export default function AHPApp() {
     <div className="space-y-6">
       <div className="flex justify-between items-center border-b pb-4"><div><h2 className="text-2xl font-bold text-gray-800">Define Alternatives</h2><p className="text-gray-500">List the options you are choosing between (e.g., Vendor A, Vendor B).</p></div><Button onClick={() => setStep('alt-compare')} disabled={alternatives.length < 2}>Next: Score Alternatives <IconChevronRight size={16} /></Button></div>
       <Card className="min-h-[300px]">
-        <div className="flex gap-2 mb-6"><input id="newAlt" className="flex-1 border p-2 rounded outline-blue-500" placeholder="Enter Alternative Name..." onKeyDown={(e) => { if (e.key === 'Enter') { const val = e.target.value.trim(); if(val) { setAlternatives([...alternatives, { id: Math.random().toString(36).substr(2), name: val }]); e.target.value = ""; } } }} /><Button onClick={() => { const el = document.getElementById('newAlt'); const val = el.value.trim(); if(val) { setAlternatives([...alternatives, { id: Math.random().toString(36).substr(2), name: val }]); el.value = ""; } }}>Add</Button></div>
+        <div className="flex gap-2 mb-6"><input id="newAlt" className="flex-1 border p-2 rounded outline-blue-500" placeholder="Enter Alternative Name..." onKeyDown={(e) => { if (e.key === 'Enter') { const val = e.target.value.trim(); if (val) { setAlternatives([...alternatives, { id: Math.random().toString(36).substr(2), name: val }]); e.target.value = ""; } } }} /><Button onClick={() => { const el = document.getElementById('newAlt'); const val = el.value.trim(); if (val) { setAlternatives([...alternatives, { id: Math.random().toString(36).substr(2), name: val }]); el.value = ""; } }}>Add</Button></div>
         <div className="grid gap-3">{alternatives.map((alt, idx) => <div key={alt.id} className="flex justify-between items-center p-3 bg-gray-50 rounded border group"><span className="font-medium flex items-center gap-3"><span className="bg-blue-100 text-blue-700 w-8 h-8 flex items-center justify-center rounded-full text-sm font-bold">{idx + 1}</span>{alt.name}</span><button onClick={() => setAlternatives(alternatives.filter(a => a.id !== alt.id))} className="text-red-300 hover:text-red-500"><IconTrash2 size={18} /></button></div>)}{alternatives.length === 0 && <div className="text-center text-gray-400 py-10">No alternatives added yet.</div>}</div>
       </Card>
     </div>
@@ -590,7 +801,7 @@ export default function AHPApp() {
       </React.Fragment>
     );
   };
-  
+
   // Reusing renderCriteriaResultRow from earlier definitions, but needs to be accessible here
   const renderCriteriaResultRow = (node, depth, itemsWithWeights) => {
     const data = itemsWithWeights[node.id]; if (!data) return null;
@@ -622,26 +833,26 @@ export default function AHPApp() {
           <Card className={`bg-gradient-to-br border ${globalCR <= 0.1 ? 'from-green-50 to-white border-green-100' : 'from-red-50 to-white border-red-100'}`}><div className="text-gray-500 text-sm font-bold uppercase">Global Consistency (CR)</div><div className={`text-2xl font-bold mt-1 ${globalCR <= 0.1 ? 'text-green-700' : 'text-red-700'}`}>{globalCR.toFixed(4)}</div><div className="text-sm text-gray-500">{globalCR <= 0.1 ? "Your judgments are consistent." : "High inconsistency detected."}</div></Card>
           <Card className="bg-gray-50"><div className="text-gray-500 text-sm font-bold uppercase">Project</div><div className="text-lg font-bold text-gray-700 mt-1 truncate">{projectTitle}</div><div className="text-sm text-gray-400">{new Date().toLocaleDateString()}</div></Card>
         </div>
-        <Card className="h-[400px]"><h3 className="font-bold text-gray-700 mb-4 flex items-center gap-2"><IconBarChart size={20}/> Final Ranking</h3><SimpleBarChart data={dataForChart} /></Card>
+        <Card className="h-[400px]"><h3 className="font-bold text-gray-700 mb-4 flex items-center gap-2"><IconBarChart size={20} /> Final Ranking</h3><SimpleBarChart data={dataForChart} /></Card>
         <Card><h3 className="font-bold text-gray-700 mb-4">Detailed Breakdown</h3><div className="overflow-x-auto"><table className="w-full text-sm text-left border-collapse"><thead className="bg-gray-100 text-gray-600 uppercase font-bold text-xs"><tr><th className="px-4 py-3 rounded-tl-lg text-left w-1/3">Criterion Hierarchy</th><th className="px-4 py-3 text-center">Local Weight</th><th className="px-4 py-3 text-center">Global Weight</th>{scores.map(s => <th key={s.id} className="px-4 py-3 text-center">{s.name}</th>)}</tr></thead><tbody className="divide-y divide-gray-100">{hierarchy.children.map(child => renderBreakdownRow(child, 0, itemsWithWeights, scores))}</tbody></table></div></Card>
       </div>
     );
   };
-  
+
   // Sidebar (Pass props explicitly)
   const Sidebar = ({ setStep, activeStep, projectTitle, setProjectTitle, workflowType }) => {
     const stepsAHP = [{ id: 'intro', label: 'Overview', icon: <IconLayers size={18} /> }, { id: 'structure', label: 'Structure', icon: <IconLayers size={18} /> }, { id: 'criteria-compare', label: 'Criteria Weights', icon: <IconScale size={18} /> }, { id: 'criteria-results', label: 'Criteria Results', icon: <IconFileText size={18} /> }, { id: 'alternatives', label: 'Alternatives', icon: <IconUsers size={18} /> }, { id: 'alt-compare', label: 'Score Alternatives', icon: <IconTarget size={18} /> }, { id: 'results', label: 'Results', icon: <IconBarChart size={18} /> }];
-    const stepsRisk = [{ id: 'intro', label: 'Overview', icon: <IconLayers size={18} /> }, { id: 'structure', label: 'Risk Structure', icon: <IconLayers size={18} /> }, { id: 'criteria-compare', label: 'Risk Impact', icon: <IconScale size={18} /> }, { id: 'criteria-results', label: 'Impact Results', icon: <IconFileText size={18} /> }, { id: 'risk-input', label: 'Assess Status', icon: <IconCheckCircle size={18} /> }, { id: 'results', label: 'Risk Dashboard', icon: <IconActivity size={18} /> }];
-    const activeSteps = workflowType === 'risk-dashboard' ? stepsRisk : stepsAHP;
+    const stepsRisk = [{ id: 'intro', label: 'Overview', icon: <IconLayers size={18} /> }, { id: 'structure', label: 'Assessment Structure', icon: <IconLayers size={18} /> }, { id: 'criteria-compare', label: 'Weight Impact', icon: <IconScale size={18} /> }, { id: 'criteria-results', label: 'Impact Results', icon: <IconFileText size={18} /> }, { id: 'risk-input', label: 'Answer Questions', icon: <IconCheckCircle size={18} /> }, { id: 'results', label: 'Maturity Dashboard', icon: <IconActivity size={18} /> }];
+    const activeSteps = workflowType === 'maturity-assessment' ? stepsRisk : stepsAHP;
     return (
       <aside className={`fixed inset-y-0 left-0 z-30 w-64 bg-white border-r border-gray-200 transform transition-transform duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:relative md:translate-x-0`}>
-        <div className="h-full flex flex-col"><div className="h-16 flex items-center px-6 border-b border-gray-200"><div className="flex items-center gap-2 font-bold text-xl text-blue-900"><IconLayers className="text-blue-600" /><span className="truncate">Decision Suite</span></div></div><div className="p-4"><div className="text-xs font-bold text-gray-400 uppercase mb-2">Current Project</div><input value={projectTitle} onChange={(e) => setProjectTitle(e.target.value)} className="w-full border rounded px-3 py-2 text-sm font-medium mb-6" placeholder="Project Title" /><nav className="space-y-1">{activeSteps.map((s) => <button key={s.id} onClick={() => { setStep(s.id); setIsMobileMenuOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${activeStep === s.id ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'}`}>{s.icon}{s.label}</button>)}</nav></div><div className="mt-auto p-4 border-t border-gray-200"><div className="text-xs text-gray-400 text-center">Mode: {workflowType === 'risk-dashboard' ? 'Risk Dashboard' : 'Decision Matrix'}</div></div></div>
+        <div className="h-full flex flex-col"><div className="h-16 flex items-center px-6 border-b border-gray-200"><div className="flex items-center gap-2 font-bold text-xl text-blue-900"><IconLayers className="text-blue-600" /><span className="truncate">Decision Suite</span></div></div><div className="p-4"><div className="text-xs font-bold text-gray-400 uppercase mb-2">Current Project</div><input value={projectTitle} onChange={(e) => setProjectTitle(e.target.value)} className="w-full border rounded px-3 py-2 text-sm font-medium mb-6" placeholder="Project Title" /><nav className="space-y-1">{activeSteps.map((s) => <button key={s.id} onClick={() => { setStep(s.id); setIsMobileMenuOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors ${activeStep === s.id ? 'bg-blue-50 text-blue-700' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'}`}>{s.icon}{s.label}</button>)}</nav></div><div className="mt-auto p-4 border-t border-gray-200"><div className="text-xs text-gray-400 text-center">Mode: {workflowType === 'maturity-assessment' ? 'Maturity Dashboard' : 'Decision Matrix'}</div></div></div>
       </aside>
     );
   };
 
   return (
-    <GoogleDriveManager isLoggedIn={!!googleUser} user={googleUser} onLogin={setGoogleUser} onLogout={() => setGoogleUser(null)} onLoadFile={handleImportFile} onSaveFile={(name, data) => {}}>
+    <GoogleDriveManager isLoggedIn={!!googleUser} user={googleUser} onLogin={setGoogleUser} onLogout={() => setGoogleUser(null)} onLoadFile={handleImportFile} onSaveFile={(name, data) => { }}>
       {({ isReady, login, saveToDrive, loadFromDrive }) => (
         <div className="flex h-screen bg-gray-50 overflow-hidden">
           {isMobileMenuOpen && <div className="fixed inset-0 z-20 bg-black/50 md:hidden" onClick={() => setIsMobileMenuOpen(false)}></div>}
@@ -658,12 +869,12 @@ export default function AHPApp() {
                 {step === 'intro' && renderIntro()}
                 {step === 'structure' && renderStructure()}
                 {step === 'criteria-compare' && <CriteriaComparisonStep hierarchy={hierarchy} comparisons={criteriaComparisons} setComparisons={setCriteriaComparisons} suggestions={criteriaSuggestions} setSuggestions={setCriteriaSuggestions} isSuggestionMode={isSuggestionMode} onDone={() => setStep('criteria-results')} />}
-                {step === 'criteria-results' && <CriteriaResultsStep hierarchy={hierarchy} itemsWithWeights={itemsWithWeights} globalCR={globalCR} onProceed={() => setStep(workflowType === 'risk-dashboard' ? 'risk-input' : 'alternatives')} renderRow={renderCriteriaResultRow} workflowType={workflowType} />}
+                {step === 'criteria-results' && <CriteriaResultsStep hierarchy={hierarchy} itemsWithWeights={itemsWithWeights} globalCR={globalCR} onProceed={() => setStep(workflowType === 'maturity-assessment' ? 'risk-input' : 'alternatives')} renderRow={renderCriteriaResultRow} workflowType={workflowType} />}
                 {step === 'alternatives' && renderAlternatives()}
                 {step === 'alt-compare' && <AltComparisonStep hierarchy={hierarchy} alternatives={alternatives} comparisons={altComparisons} setComparisons={setAltComparisons} directValues={altDirectValues} setDirectValues={setAltDirectValues} suggestions={altSuggestions} setSuggestions={setAltSuggestions} isSuggestionMode={isSuggestionMode} onDone={() => setStep('results')} />}
-                {step === 'risk-input' && <RiskStatusInputStep hierarchy={hierarchy} riskData={riskData} setRiskData={setRiskData} onDone={() => setStep('results')} onBack={() => setStep('criteria-results')} />}
+                {step === 'risk-input' && <QuestionnaireStep hierarchy={hierarchy} itemsWithWeights={itemsWithWeights} assessmentData={assessmentData} setAssessmentData={setAssessmentData} onDone={() => setStep('results')} onBack={() => setStep('criteria-results')} />}
                 {step === 'results' && workflowType === 'ahp-standard' && renderResults()}
-                {step === 'results' && workflowType === 'risk-dashboard' && <RiskDashboard hierarchy={hierarchy} itemsWithWeights={itemsWithWeights} riskData={riskData} />}
+                {step === 'results' && workflowType === 'maturity-assessment' && <RiskDashboard hierarchy={hierarchy} itemsWithWeights={itemsWithWeights} assessmentData={assessmentData} />}
               </div>
             </main>
             <img src="BLRMKR_GRC_NoBottom.png" alt="Watermark" className="fixed bottom-4 right-4 w-64 opacity-50 pointer-events-none z-[1] mix-blend-multiply" />
